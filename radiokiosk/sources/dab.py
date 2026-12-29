@@ -57,7 +57,8 @@ class Dab:
             # Inherit stderr so welle-cli's startup and device errors reach the service journal.
             stdout=asyncio.subprocess.DEVNULL)
         self.channel = channel
-        for _ in range(100):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
             if self.proc.returncode is not None:
                 raise RuntimeError("welle-cli could not open the SDR")
             if await self._mux() is not None:
@@ -114,14 +115,16 @@ class Dab:
                 break
             if elapsed >= 15 or (elapsed >= 5 and not signal):
                 break
-        logging.info("DAB block %s: %d audio services after %.1f s, SNR %s dB",
-                     channel, len(services), elapsed, (mux.get("demodulator") or {}).get("snr"))
+        logging.getLogger(__name__).info(
+            "DAB block %s: %d audio services after %.1f s, SNR %s dB",
+            channel, len(services), elapsed, (mux.get("demodulator") or {}).get("snr"))
         return [dict(s, channel=channel, ensemble=ensemble) for s in services.values()]
 
     async def _scan(self, block=None):
         found = []
         try:
-            for channel in [block] if block else CHANNELS:
+            channels = [block] if block else CHANNELS
+            for channel in channels:
                 self.scan_state = {"scanning": True, "channel": channel, "found": len(found)}
                 self.core.update(source=self.name, status="loading", title="", text="", error=None,
                                  detail={"scan": dict(self.scan_state)})
@@ -149,7 +152,7 @@ class Dab:
                 self.core.update(source=None, status="idle", detail={})
 
     async def scan(self, block=None):
-        if block is not None and block not in CHANNELS:
+        if block is not None and (not isinstance(block, str) or block not in CHANNELS):
             raise ValueError("invalid DAB block")
         self.core.need_sdr()
         await self.core.stop()

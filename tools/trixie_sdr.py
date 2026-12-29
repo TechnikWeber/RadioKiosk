@@ -6,11 +6,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from radiokiosk import reception, rtlsdr
 from radiokiosk.sources.adsb import Adsb, decoder
 from radiokiosk.sources.dab import Dab, has_signal
-from radiokiosk.util import kill
+from radiokiosk.util import kill, spawn
 
 
 async def main():
@@ -71,6 +72,19 @@ async def main():
                 raise RuntimeError("no response from welle-cli")
         finally:
             await kill(proc)
+
+        # Exercise the production tuning, polling and timeout logic as well. Only
+        # substitute the recording for the physical stick, leaving welle-cli real.
+        async def from_recording(*args, **kwargs):
+            return await spawn(*args, "-f", str(recording), **kwargs)
+
+        try:
+            with patch("radiokiosk.sources.dab.spawn", from_recording):
+                stations = await asyncio.wait_for(dab._scan_channel("5C"), timeout=14)
+                assert stations == [], stations
+                print("Empty DAB block completed without false positives", flush=True)
+        finally:
+            await kill(dab.proc)
 
 
 if __name__ == "__main__":
