@@ -1,0 +1,30 @@
+name: Trixie SDR
+on:
+  push:
+    branches: [experiment/trixie-sdr]
+  pull_request:
+    paths:
+      - '.github/workflows/trixie-sdr.yml'
+      - 'tools/trixie*'
+      - 'radiokiosk/**'
+      - 'install.sh'
+permissions:
+  contents: read
+
+jobs:
+  receivers:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 12
+    container: debian:trixie-slim
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Debian packages without starting background services
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 python3-aiohttp python3-numpy python3-pil python3-sgp4 rtl-sdr welle.io rtl-433 rtl-ais readsb
+      - run: python3 -m tools.trixie_sdr
+      - run: python3 -m unittest -v
