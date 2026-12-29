@@ -26,6 +26,9 @@ const STRINGS = {
       regional: "Regional & local", christmas: "Christmas" },
     noFavorites: "No favorites yet. Tap the star next to a station.",
     noResults: "No stations found.", loading: "Loading…",
+    sdrReport: "SDR diagnostics", gainDefault: "Default", unknownDriver: "Driver version unknown",
+    gainNext: "Gain changes apply the next time you start the receiver. Leave the default if unsure.",
+    oldV4: "This driver may be too old for the Blog V4. Check for a V4-compatible librtlsdr package.",
     dabBlock: "One block", dabPick: "Select a DAB+ block",
     scan: "Scan for stations", scanning: "Scanning block", found: "found",
     reception: "Reception", noSignal: "No signal",
@@ -223,6 +226,9 @@ const STRINGS = {
       regional: "Regional & Lokal", christmas: "Weihnachten" },
     noFavorites: "Noch keine Favoriten. Tippe auf den Stern neben einem Sender.",
     noResults: "Keine Sender gefunden.", loading: "Lädt…",
+    sdrReport: "SDR-Diagnose", gainDefault: "Standard", unknownDriver: "Treiberversion unbekannt",
+    gainNext: "Die Verstärkung gilt ab dem nächsten Start des Empfangs. Im Zweifel Standard wählen.",
+    oldV4: "Der Treiber ist für den Blog V4 möglicherweise zu alt. Bitte V4-kompatibles librtlsdr-Paket prüfen.",
     dabBlock: "Einzelblock", dabPick: "DAB+-Block auswählen",
     scan: "Sendersuchlauf", scanning: "Suche in Block", found: "gefunden",
     reception: "Empfang", noSignal: "Kein Signal",
@@ -3823,6 +3829,32 @@ const folderPicker = {
 };
 
 // Explains the two programs that turn the stick's data into sound, and lets each tile pick one.
+const receptionView = {
+  title: t.sdrReport,
+  async render() {
+    const info = await api("/api/reception");
+    if (current !== this) return;
+    const line = textContent => h("p", { className: "explain", style: "overflow-wrap:anywhere", textContent });
+    const labels = { ais_gain: "AIS", adsb_gain: "ADS-B", sensors_gain: "433 MHz" };
+    const settingsFor = key => [
+      line(`${labels[key]} · ${t.gainLabel}`),
+      h("div", { className: "toolbar", style: "flex-wrap:wrap" }, ...info.choices.map(value =>
+        h("button", { className: info.gains[key] === value ? "on" : "",
+          textContent: value === "default" ? t.gainDefault : value + " dB",
+          onclick: async () => { await api("/api/settings", { key, value }); this.render(); } })))];
+    const top = view.scrollTop;
+    view.replaceChildren(
+      line(`${info.os} · ${info.arch}`),
+      line(info.devices.join(", ") || say("no SDR stick connected")),
+      line(`librtlsdr · ${info.version || t.unknownDriver} · ${info.driver || "—"}`),
+      ...(info.v4_warning ? [hint(t.oldV4)] : []),
+      line(t.gainNext), ...Object.keys(labels).flatMap(settingsFor),
+      ...Object.entries(info.tools).map(([name, path]) => line(`${name} · ${path || t.notInstalled}`)));
+    view.scrollTop = top;
+  },
+  back() { show(settings); return true; },
+};
+
 const receiverView = {
   title: t.receiverSetting,
   async render() {
@@ -3981,6 +4013,7 @@ const settings = {
         })),
 
       ...section(t.sectionReception,
+        h("button", { textContent: t.sdrReport, onclick: () => show(receptionView) }),
         h("button", { textContent: t.receiverSetting, onclick: () => show(receiverView) }),
         h("button", { textContent: t.relevel, onclick: e => { e.target.disabled = true; api("/api/gain/reset", {}); } })),
       h("p", { className: "label", textContent: t.relevelHint }),

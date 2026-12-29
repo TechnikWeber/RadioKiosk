@@ -10,7 +10,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import __version__, audio, bluetooth, device, network_audio, tones
+from . import __version__, audio, bluetooth, device, network_audio, reception, tones
 from .alarm import Alarm
 from .config import IDLE_KINDS, IDLE_MINUTES, WEB_DIR, load_config, save_setting
 from .core import Core
@@ -348,6 +348,12 @@ def build(cfg):
             raise web.HTTPNotFound()
         return web.json_response(await bt.status())
 
+    @routes.get("/api/reception")
+    async def reception_get(request):
+        info = await asyncio.to_thread(reception.report)
+        return web.json_response({**info, "gains": {k: cfg.get(k, "default") for k in reception.GAIN_KEYS},
+                                  "choices": reception.GAIN_CHOICES})
+
     @routes.get("/api/settings")
     async def settings_get(request):
         return web.json_response({"fm_backend": cfg["fm_backend"], "tuner_backend": cfg["tuner_backend"], "country": cfg["country"],
@@ -366,6 +372,11 @@ def build(cfg):
     @routes.post("/api/settings")
     async def settings_set(request):
         body = await request.json()
+        if body["key"] in reception.GAIN_KEYS:
+            if body["value"] not in reception.GAIN_CHOICES:
+                raise ValueError("invalid tuner gain")
+            save_setting(cfg, body["key"], body["value"])
+            return ok()
         if body["key"] == "idle_contents":
             kinds = IDLE_KINDS
             if not isinstance(body["value"], list) or not body["value"] or any(k not in kinds for k in body["value"]):

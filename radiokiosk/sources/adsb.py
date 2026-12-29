@@ -9,6 +9,7 @@ import os
 import shutil
 import time
 
+from ..reception import gain_args
 from ..util import kill, spawn
 
 DECODERS = ("readsb", "dump1090-fa", "dump1090-mutability", "dump1090")
@@ -50,6 +51,8 @@ class Adsb:
                 self.piped = "rtlsdr" not in (await self._help(binary, "--device-type", "x"))
                 args[1:1] = (["--device-type", "ifile", "--ifile", "-", "--iformat", "UC8"] if self.piped
                              else ["--device-type", "rtlsdr"])
+            if not self.piped and "--gain" in help_text:
+                args += gain_args(self.core.cfg, "adsb_gain", "--gain")
             if "--net-http-port" in help_text:
                 # the classic dump1090 serves its own map on 8080 by default, which is our port
                 args += ["--net-http-port", str(SBS_PORT + 1)]
@@ -71,7 +74,8 @@ class Adsb:
             source = asyncio.subprocess.DEVNULL
             if self.piped:
                 source, sink = os.pipe()
-                self.feeder = await spawn("rtl_sdr", "-f", "1090000000", "-s", "2400000", "-g", "49.6", "-",
+                self.feeder = await spawn("rtl_sdr", "-f", "1090000000", "-s", "2400000",
+                                          *gain_args(self.core.cfg, "adsb_gain", default="49.6"), "-",
                                           stdout=sink, stderr=asyncio.subprocess.DEVNULL)
                 os.close(sink)
             proc = self.proc = await spawn(
