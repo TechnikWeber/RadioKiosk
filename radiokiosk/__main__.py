@@ -1053,6 +1053,8 @@ def build(cfg):
 
 
 def main():
+    logging.basicConfig()
+    logging.getLogger(Dab.__module__).setLevel(logging.INFO)
     cfg = load_config()
     web.run_app(build(cfg), host=cfg["host"], port=cfg["port"])
 

@@ -1068,7 +1068,7 @@ const dab = {
   draw() {
     const scan = state.source === "dab" && state.detail.scan;
     const signal = state.source === "dab" && state.detail.signal;
-    const parts = [h("div", { className: "toolbar" },
+    const parts = [h("div", { className: "toolbar wrap" },
       h("button", { textContent: t.scan, disabled: !!scan, onclick: () => api("/api/dab/scan", {}) }),
       h("button", { textContent: t.dabBlock, disabled: !!scan, className: this.picking ? "on" : "",
         onclick: () => { this.picking = !this.picking; this.draw(); } }),
@@ -1083,7 +1083,7 @@ const dab = {
     }
     if (scan) parts.push(hint(`${t.scanning} ${scan.channel} · ${scan.found} ${t.found}`));
     else if (this.picking) {
-      parts.push(hint(t.dabPick), h("div", { className: "toolbar", style: "flex-wrap:wrap" },
+      parts.push(hint(t.dabPick), h("div", { className: "toolbar wrap" },
         ...this.channels.map(channel => h("button", { textContent: channel, onclick: async () => {
           this.picking = false;
           await api("/api/dab/scan", { channel });
@@ -3838,7 +3838,7 @@ const receptionView = {
     const labels = { ais_gain: "AIS", adsb_gain: "ADS-B", sensors_gain: "433 MHz" };
     const settingsFor = key => [
       line(`${labels[key]} · ${t.gainLabel}`),
-      h("div", { className: "toolbar", style: "flex-wrap:wrap" }, ...info.choices.map(value =>
+      h("div", { className: "toolbar wrap" }, ...info.choices.map(value =>
         h("button", { className: info.gains[key] === value ? "on" : "",
           textContent: value === "default" ? t.gainDefault : value + " dB",
           onclick: async () => { await api("/api/settings", { key, value }); this.render(); } })))];

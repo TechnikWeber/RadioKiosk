@@ -77,3 +77,19 @@ class ScanTest(unittest.IsolatedAsyncioTestCase):
             await self.dab._scan("5C")
         self.assertEqual([s["name"] for s in self.dab.services], ["A", "B"])
         save.assert_called_once_with("dab_services.json", self.dab.services)
+
+    async def test_failed_second_block_does_not_save_partial_scan(self):
+        before = self.dab.services = [{"sid": "old"}]
+        self.dab.proc = None
+        self.dab._scan_channel = AsyncMock(side_effect=[[{"sid": "new", "name": "New"}],
+                                                        RuntimeError("decoder stopped")])
+        with patch("radiokiosk.sources.dab.save_json") as save, self.assertLogs(level="ERROR"):
+            await self.dab._scan()
+        self.core.fail.assert_called_once_with("decoder stopped")
+        self.assertIs(self.dab.services, before)
+        save.assert_not_called()
+
+    async def test_station_change_with_same_count_is_not_stable(self):
+        changed = multiplex(("0x2", "Second"))
+        found = await self.scan_channel([self.station] * 6 + [changed] * 8 + [multiplex(("0x3", "Third"))])
+        self.assertEqual([s["name"] for s in found], ["Radio", "Second", "Third"])
