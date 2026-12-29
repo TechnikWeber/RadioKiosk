@@ -9,6 +9,7 @@ import json
 import shutil
 import time
 
+from ..reception import gain_args
 from ..util import kill, spawn
 
 FORGET_AFTER = 3600   # seconds; many sensors only report every few minutes
@@ -56,6 +57,7 @@ class Sensors:
             await self.core.take(self)
             self.core.update(source=self.name, status="loading", title="433 MHz", text="", error=None, detail={})
             self.proc = await spawn("rtl_433", "-F", "json", "-M", "level",
+                                    *gain_args(self.core.cfg, "sensors_gain"),
                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             self.reader = asyncio.create_task(self._run(self.proc))
 

@@ -7,9 +7,9 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
-from radiokiosk import rtlsdr
+from radiokiosk import reception, rtlsdr
 from radiokiosk.sources.adsb import Adsb, decoder
-from radiokiosk.sources.dab import Dab
+from radiokiosk.sources.dab import Dab, has_signal
 from radiokiosk.util import kill
 
 
@@ -17,6 +17,11 @@ async def main():
     subprocess.run(["dpkg-query", "-W", "rtl-sdr", "librtlsdr0", "welle.io", "rtl-ais", "rtl-433", "readsb"],
                    check=True)
     assert rtlsdr.available()
+    report = reception.report()
+    print("RadioKiosk diagnostics:", report, flush=True)
+    assert report["version"].startswith("2."), report
+    assert report["arch"] == "aarch64"
+    assert not report["v4_warning"]
     for executable in ("rtl_sdr", "welle-cli", "rtl_ais", "rtl_433", "readsb"):
         path = shutil.which(executable)
         assert path, executable
@@ -25,7 +30,25 @@ async def main():
         print(path, [line.strip() for line in libs.splitlines() if "librtlsdr" in line], flush=True)
 
     assert decoder() == "readsb"
-    print("readsb devices:", await Adsb._help("readsb", "--device-type", "x"), flush=True)
+    devices = await Adsb._help("readsb", "--device-type", "x")
+    print("readsb devices:", devices, flush=True)
+    if "rtlsdr" not in devices:
+        assert "ifile" in devices
+        # The Debian build takes the unsigned 8-bit IQ stream from rtl_sdr on stdin.
+        reader = await asyncio.create_subprocess_exec(
+            "readsb", "--device-type", "ifile", "--ifile", "-", "--iformat", "UC8",
+            "--net", "--net-sbs-port", "30003", stdin=asyncio.subprocess.PIPE)
+        try:
+            reader.stdin.write(bytes([128]) * 32768)
+            await reader.stdin.drain()
+            stream, writer = await Adsb._connect(reader)
+            assert stream, "readsb did not open its SBS output"
+            writer.close()
+            await writer.wait_closed()
+        finally:
+            reader.stdin.close()
+            await kill(reader)
+
     # A synthetic silent recording exercises the real web server and JSON contract.
     dab = Dab(SimpleNamespace(cfg={"dab_port": 7979}))
     with tempfile.TemporaryDirectory() as tmp:
@@ -41,6 +64,7 @@ async def main():
                     print("DAB demodulator:", mux.get("demodulator"), flush=True)
                     assert mux.get("services") == [], mux
                     assert not dab._audio_services(mux)
+                    assert not has_signal(mux)
                     break
                 await asyncio.sleep(0.1)
             else:

@@ -8,6 +8,7 @@ import asyncio
 import shutil
 import time
 
+from ..reception import gain_args
 from ..util import kill, spawn
 
 FORGET_AFTER = 900   # seconds; ships at anchor report every three minutes
@@ -127,7 +128,7 @@ class Ais:
             self.ships = {}
             self.core.update(source=self.name, status="loading", title="AIS", text="", error=None, detail={})
             # -n prints the sentences, on stderr; a gain near the top suits the weak signals of distant ships
-            self.proc = await spawn("rtl_ais", "-n", "-g", "40",
+            self.proc = await spawn("rtl_ais", "-n", *gain_args(self.core.cfg, "ais_gain", default="40"),
                                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
             self.reader = asyncio.create_task(self._run(self.proc))
 

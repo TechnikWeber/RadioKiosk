@@ -71,6 +71,14 @@ Flash **Raspberry Pi OS (64-bit) with desktop**, connect it to your network and 
 
 Without a stick everything that comes over the internet works. Shortwave needs a stick that tunes below 24 MHz (the V4, or the V3 with direct sampling) and a long wire antenna.
 
+### Troubleshooting reception
+
+Open **Settings › Reception › SDR diagnostics** to check the detected stick, the library loaded by the built-in receiver and which external programs the service can find. A version is displayed when Debian's package manager owns that library. A locally installed library may override the distribution package. External decoders can load a different copy. The RTL-SDR Blog V4 needs a [compatible driver](https://www.rtl-sdr.com/v4/). Check the OS release and package versions before changing the installation.
+
+For DAB+, try **One block** with a known local channel. It gives a weak signal up to 15 seconds and adds the stations to the list. An empty or failed scan leaves the previous list in place. For a useful bug report, include the channel, the command that works manually and relevant lines from `journalctl --user -u radiokiosk.service -n 100`. Remove personal information before posting.
+
+The diagnostics screen also sets gain separately for AIS, ADS-B and 433 MHz. Restart that receiver to apply the change. Default preserves the previous behaviour (40 dB for AIS, 49.6 dB for the ADS-B pipe, decoder defaults otherwise). Native ADS-B decoders must advertise `--gain`. Too much gain can reduce reception.
+
 ## What it does
 
 A small Python service controls players and receivers and serves a web interface that a browser shows full screen.

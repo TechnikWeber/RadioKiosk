@@ -26,6 +26,10 @@ const STRINGS = {
       regional: "Regional & local", christmas: "Christmas" },
     noFavorites: "No favorites yet. Tap the star next to a station.",
     noResults: "No stations found.", loading: "Loading…",
+    sdrReport: "SDR diagnostics", gainDefault: "Default", unknownDriver: "Driver version unknown",
+    gainNext: "Gain changes apply the next time you start the receiver. Leave the default if unsure.",
+    oldV4: "This driver may be too old for the Blog V4. Check for a V4-compatible librtlsdr package.",
+    dabBlock: "One block", dabPick: "Select a DAB+ block",
     scan: "Scan for stations", scanning: "Scanning block", found: "found",
     reception: "Reception", noSignal: "No signal",
     noServices: "No stations stored yet. Start a scan.",
@@ -222,6 +226,10 @@ const STRINGS = {
       regional: "Regional & Lokal", christmas: "Weihnachten" },
     noFavorites: "Noch keine Favoriten. Tippe auf den Stern neben einem Sender.",
     noResults: "Keine Sender gefunden.", loading: "Lädt…",
+    sdrReport: "SDR-Diagnose", gainDefault: "Standard", unknownDriver: "Treiberversion unbekannt",
+    gainNext: "Die Verstärkung gilt ab dem nächsten Start des Empfangs. Im Zweifel Standard wählen.",
+    oldV4: "Der Treiber ist für den Blog V4 möglicherweise zu alt. Bitte V4-kompatibles librtlsdr-Paket prüfen.",
+    dabBlock: "Einzelblock", dabPick: "DAB+-Block auswählen",
     scan: "Sendersuchlauf", scanning: "Suche in Block", found: "gefunden",
     reception: "Empfang", noSignal: "Kein Signal",
     noServices: "Noch keine Sender gespeichert. Starte einen Suchlauf.",
@@ -484,6 +492,10 @@ const MESSAGES_DE = [
   [/^this address does not deliver a feed$/, "Unter dieser Adresse gibt es keinen Feed"],
   [/^rtl_433 could not open the SDR stick$/, "rtl_433 konnte den SDR-Stick nicht öffnen"],
   [/^rtl_ais could not open the SDR stick$/, "rtl_ais konnte den SDR-Stick nicht öffnen"],
+  [/^no DAB stations found$/, "Keine DAB-Sender gefunden. Die Senderliste bleibt erhalten."],
+  [/^invalid or missing mux.json on block (.+)$/, "Keine gültigen Daten von welle-cli auf Block $1"],
+  [/^welle-cli stopped on block (.+)$/, "welle-cli wurde auf Block $1 beendet"],
+  [/^DAB scan in progress$/, "DAB-Suchlauf läuft"],
   [/^unknown service$/, "Dieser Sender ist nicht mehr in der Liste – bitte den Suchlauf neu starten"],
   [/^station directory unreachable.*$/, "Das Senderverzeichnis ist nicht erreichbar"],
   [/^weather service unreachable.*$/, "Der Wetterdienst ist nicht erreichbar"],
@@ -1047,8 +1059,10 @@ const dab = {
   title: t.dab,
   services: [],
   slides: [],
+  channels: [],
+  picking: false,
   async render() {
-    ({ services: this.services, slides: this.slides } = await api("/api/dab/services"));
+    ({ services: this.services, slides: this.slides, channels: this.channels } = await api("/api/dab/services"));
     this.draw();
   },
   draw() {
@@ -1056,6 +1070,8 @@ const dab = {
     const signal = state.source === "dab" && state.detail.signal;
     const parts = [h("div", { className: "toolbar" },
       h("button", { textContent: t.scan, disabled: !!scan, onclick: () => api("/api/dab/scan", {}) }),
+      h("button", { textContent: t.dabBlock, disabled: !!scan, className: this.picking ? "on" : "",
+        onclick: () => { this.picking = !this.picking; this.draw(); } }),
       // reception of the playing station: bars, and the signal-to-noise ratio for aligning the antenna
       signal ? h("div", { className: `signal l${signal.level}` },
         h("span", { textContent: signal.level ? `${t.reception} ${signal.snr} dB` : t.noSignal }),
@@ -1066,7 +1082,13 @@ const dab = {
       parts.push(h("img", { className: "slide", alt: "", src: `/api/dab/slide/${state.detail.sid}?v=${state.detail.slide}` }));
     }
     if (scan) parts.push(hint(`${t.scanning} ${scan.channel} · ${scan.found} ${t.found}`));
-    else if (!this.services.length) parts.push(hint(t.noServices));
+    else if (this.picking) {
+      parts.push(hint(t.dabPick), h("div", { className: "toolbar", style: "flex-wrap:wrap" },
+        ...this.channels.map(channel => h("button", { textContent: channel, onclick: async () => {
+          this.picking = false;
+          await api("/api/dab/scan", { channel });
+        } }))));
+    } else if (!this.services.length) parts.push(hint(t.noServices));
     else for (const s of this.services) {
       parts.push(stationRow({
         title: s.name, info: `${s.ensemble} · ${s.channel}`,
@@ -1084,6 +1106,7 @@ const dab = {
   wasScanning: false,
   onState() {
     const scanning = !!(state.source === "dab" && state.detail.scan);
+    if (scanning) this.picking = false;
     if (this.wasScanning && !scanning) this.render(); else this.draw();
     this.wasScanning = scanning;
   },
@@ -3806,6 +3829,32 @@ const folderPicker = {
 };
 
 // Explains the two programs that turn the stick's data into sound, and lets each tile pick one.
+const receptionView = {
+  title: t.sdrReport,
+  async render() {
+    const info = await api("/api/reception");
+    if (current !== this) return;
+    const line = textContent => h("p", { className: "explain", style: "overflow-wrap:anywhere", textContent });
+    const labels = { ais_gain: "AIS", adsb_gain: "ADS-B", sensors_gain: "433 MHz" };
+    const settingsFor = key => [
+      line(`${labels[key]} · ${t.gainLabel}`),
+      h("div", { className: "toolbar", style: "flex-wrap:wrap" }, ...info.choices.map(value =>
+        h("button", { className: info.gains[key] === value ? "on" : "",
+          textContent: value === "default" ? t.gainDefault : value + " dB",
+          onclick: async () => { await api("/api/settings", { key, value }); this.render(); } })))];
+    const top = view.scrollTop;
+    view.replaceChildren(
+      line(`${info.os} · ${info.arch}`),
+      line(info.devices.join(", ") || say("no SDR stick connected")),
+      line(`librtlsdr · ${info.version || t.unknownDriver} · ${info.driver || "—"}`),
+      ...(info.v4_warning ? [hint(t.oldV4)] : []),
+      line(t.gainNext), ...Object.keys(labels).flatMap(settingsFor),
+      ...Object.entries(info.tools).map(([name, path]) => line(`${name} · ${path || t.notInstalled}`)));
+    view.scrollTop = top;
+  },
+  back() { show(settings); return true; },
+};
+
 const receiverView = {
   title: t.receiverSetting,
   async render() {
@@ -3964,6 +4013,7 @@ const settings = {
         })),
 
       ...section(t.sectionReception,
+        h("button", { textContent: t.sdrReport, onclick: () => show(receptionView) }),
         h("button", { textContent: t.receiverSetting, onclick: () => show(receiverView) }),
         h("button", { textContent: t.relevel, onclick: e => { e.target.disabled = true; api("/api/gain/reset", {}); } })),
       h("p", { className: "label", textContent: t.relevelHint }),
