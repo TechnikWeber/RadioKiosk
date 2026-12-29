@@ -26,6 +26,7 @@ const STRINGS = {
       regional: "Regional & local", christmas: "Christmas" },
     noFavorites: "No favorites yet. Tap the star next to a station.",
     noResults: "No stations found.", loading: "Loading…",
+    dabBlock: "One block", dabPick: "Select a DAB+ block",
     scan: "Scan for stations", scanning: "Scanning block", found: "found",
     reception: "Reception", noSignal: "No signal",
     noServices: "No stations stored yet. Start a scan.",
@@ -222,6 +223,7 @@ const STRINGS = {
       regional: "Regional & Lokal", christmas: "Weihnachten" },
     noFavorites: "Noch keine Favoriten. Tippe auf den Stern neben einem Sender.",
     noResults: "Keine Sender gefunden.", loading: "Lädt…",
+    dabBlock: "Einzelblock", dabPick: "DAB+-Block auswählen",
     scan: "Sendersuchlauf", scanning: "Suche in Block", found: "gefunden",
     reception: "Empfang", noSignal: "Kein Signal",
     noServices: "Noch keine Sender gespeichert. Starte einen Suchlauf.",
@@ -484,6 +486,10 @@ const MESSAGES_DE = [
   [/^this address does not deliver a feed$/, "Unter dieser Adresse gibt es keinen Feed"],
   [/^rtl_433 could not open the SDR stick$/, "rtl_433 konnte den SDR-Stick nicht öffnen"],
   [/^rtl_ais could not open the SDR stick$/, "rtl_ais konnte den SDR-Stick nicht öffnen"],
+  [/^no DAB stations found$/, "Keine DAB-Sender gefunden. Die Senderliste bleibt erhalten."],
+  [/^invalid or missing mux.json on block (.+)$/, "Keine gültigen Daten von welle-cli auf Block $1"],
+  [/^welle-cli stopped on block (.+)$/, "welle-cli wurde auf Block $1 beendet"],
+  [/^DAB scan in progress$/, "DAB-Suchlauf läuft"],
   [/^unknown service$/, "Dieser Sender ist nicht mehr in der Liste – bitte den Suchlauf neu starten"],
   [/^station directory unreachable.*$/, "Das Senderverzeichnis ist nicht erreichbar"],
   [/^weather service unreachable.*$/, "Der Wetterdienst ist nicht erreichbar"],
@@ -1047,8 +1053,10 @@ const dab = {
   title: t.dab,
   services: [],
   slides: [],
+  channels: [],
+  picking: false,
   async render() {
-    ({ services: this.services, slides: this.slides } = await api("/api/dab/services"));
+    ({ services: this.services, slides: this.slides, channels: this.channels } = await api("/api/dab/services"));
     this.draw();
   },
   draw() {
@@ -1056,6 +1064,8 @@ const dab = {
     const signal = state.source === "dab" && state.detail.signal;
     const parts = [h("div", { className: "toolbar" },
       h("button", { textContent: t.scan, disabled: !!scan, onclick: () => api("/api/dab/scan", {}) }),
+      h("button", { textContent: t.dabBlock, disabled: !!scan, className: this.picking ? "on" : "",
+        onclick: () => { this.picking = !this.picking; this.draw(); } }),
       // reception of the playing station: bars, and the signal-to-noise ratio for aligning the antenna
       signal ? h("div", { className: `signal l${signal.level}` },
         h("span", { textContent: signal.level ? `${t.reception} ${signal.snr} dB` : t.noSignal }),
@@ -1066,7 +1076,13 @@ const dab = {
       parts.push(h("img", { className: "slide", alt: "", src: `/api/dab/slide/${state.detail.sid}?v=${state.detail.slide}` }));
     }
     if (scan) parts.push(hint(`${t.scanning} ${scan.channel} · ${scan.found} ${t.found}`));
-    else if (!this.services.length) parts.push(hint(t.noServices));
+    else if (this.picking) {
+      parts.push(hint(t.dabPick), h("div", { className: "toolbar", style: "flex-wrap:wrap" },
+        ...this.channels.map(channel => h("button", { textContent: channel, onclick: async () => {
+          this.picking = false;
+          await api("/api/dab/scan", { channel });
+        } }))));
+    } else if (!this.services.length) parts.push(hint(t.noServices));
     else for (const s of this.services) {
       parts.push(stationRow({
         title: s.name, info: `${s.ensemble} · ${s.channel}`,
@@ -1084,6 +1100,7 @@ const dab = {
   wasScanning: false,
   onState() {
     const scanning = !!(state.source === "dab" && state.detail.scan);
+    if (scanning) this.picking = false;
     if (this.wasScanning && !scanning) this.render(); else this.draw();
     this.wasScanning = scanning;
   },

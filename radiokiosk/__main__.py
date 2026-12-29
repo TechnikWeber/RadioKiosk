@@ -16,7 +16,7 @@ from .config import IDLE_KINDS, IDLE_MINUTES, WEB_DIR, load_config, save_setting
 from .core import Core
 from .sources.adsb import Adsb
 from .sources.apps import Apps
-from .sources.dab import SLIDES, Dab
+from .sources.dab import CHANNELS, SLIDES, Dab
 from .sources.fm import Fm
 from .sources.receiver import CHOICES, ENGINE_LOAD_LIMIT, available_backends, engine_load
 from .sources.tuner import BANDS, Tuner
@@ -591,7 +591,8 @@ def build(cfg):
 
     @routes.get("/api/dab/services")
     async def dab_services(request):
-        return web.json_response({"services": dab.services, "scan": dab.scan_state, "slides": dab.slides()})
+        return web.json_response({"services": dab.services, "scan": dab.scan_state,
+                                  "slides": dab.slides(), "channels": CHANNELS})
 
     @routes.get("/api/dab/slide/{sid}")
     async def dab_slide(request):
@@ -604,7 +605,10 @@ def build(cfg):
 
     @routes.post("/api/dab/scan")
     async def dab_scan(request):
-        await dab.scan()
+        body = await request.json() if request.can_read_body else {}
+        if not isinstance(body, dict):
+            raise ValueError("invalid DAB scan request")
+        await dab.scan(body.get("channel"))
         return ok()
 
     @routes.post("/api/dab/play")

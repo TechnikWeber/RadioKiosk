@@ -5,6 +5,8 @@ and /mp3/<sid> is an audio stream that mpv plays like any web radio station.
 """
 
 import asyncio
+import logging
+import time
 
 import aiohttp
 
@@ -26,6 +28,13 @@ def reception(snr, new_errors):
     return min(level, 2) if new_errors else level
 
 
+def has_signal(mux):
+    """welle.io 2.4 has no synced flag, and sets a frame timestamp even on silence."""
+    demod = mux.get("demodulator") or {}
+    return bool(mux["services"] or demod.get("synced")
+                or (demod.get("snr") or 0) >= 5)
+
+
 class Dab:
     name = "dab"
 
@@ -45,9 +54,10 @@ class Dab:
         await kill(self.proc)
         self.proc = await spawn(
             "welle-cli", "-c", channel, "-w", str(self.port),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            # Inherit stderr so welle-cli's startup and device errors reach the service journal.
+            stdout=asyncio.subprocess.DEVNULL)
         self.channel = channel
-        for _ in range(50):
+        for _ in range(100):
             if self.proc.returncode is not None:
                 raise RuntimeError("welle-cli could not open the SDR")
             if await self._mux() is not None:
@@ -59,7 +69,11 @@ class Dab:
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=2)) as http:
                 async with http.get(f"http://127.0.0.1:{self.port}/mux.json") as r:
-                    return await r.json(content_type=None)
+                    r.raise_for_status()
+                    mux = await r.json(content_type=None)
+                    if isinstance(mux, dict) and isinstance(mux.get("services"), list):
+                        return mux
+                    return None
         except (aiohttp.ClientError, TimeoutError, ValueError):
             return None
 
@@ -73,34 +87,59 @@ class Dab:
                 found.append({"sid": s["sid"], "name": label})
         return found
 
-    async def _scan_channel(self, channel):
+    async def _scan_channel(self, channel, manual=False):
         await self._tune(channel)
-        services, stable = [], 0
-        # no ensemble within 4 s means the block is empty; labels then need a few more seconds
-        for tick in range(30):
+        start = time.monotonic()
+        signal, failures, stable = manual, 0, 0
+        services, ensemble = {}, ""
+        while True:
             await asyncio.sleep(0.5)
-            mux = await self._mux() or {}
-            current = self._audio_services(mux)
-            if not mux.get("services") and tick >= 8:
+            if self.proc.returncode is not None:
+                raise RuntimeError("welle-cli stopped on block " + channel)
+            mux = await self._mux()
+            if mux is None:
+                failures += 1
+                if failures >= 3:
+                    raise RuntimeError("invalid or missing mux.json on block " + channel)
+                continue
+            failures = 0
+            elapsed = time.monotonic() - start
+            signal = signal or has_signal(mux)
+            label = ((mux.get("ensemble") or {}).get("label") or {}).get("label")
+            ensemble = (label or "").strip() or ensemble
+            current = {s["sid"]: s for s in self._audio_services(mux)}
+            stable = stable + 1 if current and current == services else 0
+            services.update(current)
+            if stable >= 6 and len(services) == len(mux["services"]):
                 break
-            stable = stable + 1 if current and len(current) == len(services) else 0
-            services = current
-            if stable >= 6 and len(services) == len(mux.get("services", [])):
+            if elapsed >= 15 or (elapsed >= 5 and not signal):
                 break
-        ensemble = (mux.get("ensemble", {}).get("label", {}).get("label") or "").strip()
-        return [{**s, "channel": channel, "ensemble": ensemble} for s in services]
+        logging.info("DAB block %s: %d audio services after %.1f s, SNR %s dB",
+                     channel, len(services), elapsed, (mux.get("demodulator") or {}).get("snr"))
+        return [dict(s, channel=channel, ensemble=ensemble) for s in services.values()]
 
-    async def _scan(self):
+    async def _scan(self, block=None):
         found = []
         try:
-            for channel in CHANNELS:
+            for channel in [block] if block else CHANNELS:
                 self.scan_state = {"scanning": True, "channel": channel, "found": len(found)}
-                self.core.update(source=self.name, status="loading", title="", text="",
+                self.core.update(source=self.name, status="loading", title="", text="", error=None,
                                  detail={"scan": dict(self.scan_state)})
-                found += await self._scan_channel(channel)
-            self.services = sorted(found, key=lambda s: s["name"].lower())
-            save_json("dab_services.json", self.services)
-        except RuntimeError as e:
+                found += await self._scan_channel(channel, manual=bool(block))
+            if not found:
+                self.core.update(detail={})
+                self.core.fail("no DAB stations found")
+                return
+            # Preserve other blocks on a manual scan. A full scan keeps the first copy of each SID.
+            merged = {s["sid"]: s for s in self.services} if block else {}
+            for station in reversed(found):
+                merged[station["sid"]] = station
+            updated = sorted(merged.values(), key=lambda s: s["name"].lower())
+            save_json("dab_services.json", updated)
+            self.services = updated
+        except (RuntimeError, OSError, ValueError, TypeError, KeyError, AttributeError) as e:
+            logging.exception("DAB scan failed on block %s", self.scan_state["channel"])
+            self.core.update(detail={})
             self.core.fail(str(e))
         finally:
             await kill(self.proc)
@@ -109,12 +148,14 @@ class Dab:
                 self.core.active = None
                 self.core.update(source=None, status="idle", detail={})
 
-    async def scan(self):
+    async def scan(self, block=None):
+        if block is not None and block not in CHANNELS:
+            raise ValueError("invalid DAB block")
         self.core.need_sdr()
         await self.core.stop()
         async with self.core.lock:
             await self.core.take(self)
-            self.scan_task = asyncio.create_task(self._scan())
+            self.scan_task = asyncio.create_task(self._scan(block))
 
     async def play(self, sid):
         service = next((s for s in self.services if s["sid"] == sid), None)
@@ -123,6 +164,8 @@ class Dab:
         self.core.need_sdr()
         async with self.core.lock:
             await self.core.take(self)
+            if self.scan_task and not self.scan_task.done():
+                raise RuntimeError("DAB scan in progress")
             self._cancel_tasks()
             self.core.update(source=self.name, status="loading", title=service["name"],
                              text=service["ensemble"], error=None, detail={"sid": sid})
@@ -225,7 +268,10 @@ class Dab:
         self.scan_task = self.poll_task = None
 
     async def stop(self):
+        scanning = self.scan_task
         self._cancel_tasks()
+        if scanning and scanning is not asyncio.current_task():
+            await asyncio.gather(scanning, return_exceptions=True)
         await kill(self.proc)
         self.proc = self.channel = self.playing = None
         self.scan_state["scanning"] = False
