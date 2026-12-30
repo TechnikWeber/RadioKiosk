@@ -5,6 +5,8 @@
 #
 # Options (append after "bash -s --" when piping):
 #   --kiosk           open the interface full screen after every login
+#   --rc              allow remote control without a password on a trusted local network
+#   --no-rc           switch remote control off
 #   --rotate=DEGREES  turn the screen by 90, 180 or 270 degrees (Raspberry Pi OS desktop)
 #   --ham             also install the programs of the radio hobby (aircraft, ships, radio sensors,
 #                     APRS, satellites, SDR++) and show their tiles
@@ -19,6 +21,7 @@ REPO="https://github.com/TechnikWeber/RadioKiosk.git"
 DIR="${RADIOKIOSK_DIR:-$HOME/.local/share/radiokiosk}"
 WITH_SDRANGEL=0
 KIOSK=0
+RC=""
 ROTATE=""
 SECURITY=""
 HAM=0
@@ -27,6 +30,12 @@ FRESH=1
 for arg in "$@"; do
   case "$arg" in
     --kiosk) KIOSK=1 ;;
+    --rc|--no-rc)
+      if [ -n "$RC" ] && [ "$RC" != "$arg" ]; then
+        echo "Choose either --rc or --no-rc." >&2
+        exit 2
+      fi
+      RC="$arg" ;;
     --rotate=90|--rotate=180|--rotate=270) ROTATE="${arg#--rotate=}" ;;
     --ham) HAM=1 ;;
     --with-sdrangel) WITH_SDRANGEL=1; HAM=1 ;;
@@ -122,21 +131,46 @@ fi
 CURRENT="$DIR-current"
 [ -e "$CURRENT" ] || ln -s "$DIR" "$CURRENT"
 
-# The tiles of the radio hobby show with --ham. Without it they are hidden on a new installation only:
-# an existing one keeps what it shows, and the settings can change it either way.
+# Only a fresh installation needs a default for the hobby tiles. Remote control
+# stays as configured unless the user explicitly requests a change.
 SETTINGS="${XDG_CONFIG_HOME:-$HOME/.config}/radiokiosk/config.json"
-if [ "$HAM" -eq 1 ] || [ "$FRESH" -eq 1 ]; then
+if [ "$HAM" -eq 1 ] || [ "$FRESH" -eq 1 ] || [ -n "$RC" ]; then
   mkdir -p "$(dirname "$SETTINGS")"
-  python3 - "$SETTINGS" "$HAM" <<'PY'
-import json, sys
-path, ham = sys.argv[1], sys.argv[2] == "1"
+  python3 - "$SETTINGS" "$HAM" "$FRESH" "$RC" <<'PY'
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+path = Path(sys.argv[1]).resolve()
+ham, fresh, rc = sys.argv[2:]
 try:
-    settings = json.load(open(path))
-except (OSError, ValueError):
+    settings = json.loads(path.read_text(encoding="utf-8"))
+except FileNotFoundError:
     settings = {}
-if ham or "ham" not in settings:
-    settings["ham"] = ham
-    json.dump(settings, open(path, "w"), indent=1)
+except ValueError as error:
+    sys.exit(f"Cannot read {path}: {error}. Settings left unchanged.")
+if not isinstance(settings, dict):
+    sys.exit(f"Expected a JSON object in {path}. Settings left unchanged.")
+
+before = settings.copy()
+if ham == "1" or (fresh == "1" and "ham" not in settings):
+    settings["ham"] = ham == "1"
+if rc:
+    settings["remote"] = rc == "--rc"
+if rc == "--rc":
+    if settings.get("host") in ("127.0.0.1", "::1", "localhost"):
+        print(f"Warning: {path} still restricts access to this computer.", file=sys.stderr)
+    else:
+        print("Warning: Anyone on the local network can control RadioKiosk without a password.", file=sys.stderr)
+        print(f"From a trusted network, open http://<device-IP>:{settings.get('port', 8080)}/")
+
+if settings != before:
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        tmp = Path(folder) / "config.json"
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps(settings, indent=1, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
 PY
 fi
 

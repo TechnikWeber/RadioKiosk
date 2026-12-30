@@ -46,6 +46,8 @@ Options, appended after `bash -s --`:
 | Option | What it does |
 |---|---|
 | `--kiosk` | opens the interface full screen after every login, and lets the system install its security updates by itself (`--no-security-updates` leaves that out) |
+| `--rc` | enables remote control from the local network without a password |
+| `--no-rc` | disables remote control on an existing or new installation |
 | `--ham` | adds the radio hobby: aircraft, ships, radio sensors, APRS, satellites and SDR++ are installed and their tiles shown |
 | `--with-sdrangel` | SDRangel as a second expert receiver |
 | `--rotate=180` | turns the screen and the touch input (also `90`, `270`; Raspberry Pi OS) |
@@ -59,6 +61,18 @@ Flash **Raspberry Pi OS (64-bit) with desktop**, connect it to your network and 
 - **Screen upside down:** the official 7 inch display often is; add `--rotate=180`.
 - **Power:** a Pi with display and stick needs a strong supply. RadioKiosk warns when the Pi reports too little voltage.
 - **Pi 3:** works, with limits. The interface is there about two minutes after power-on, the waterfall is too much for its processor, and SDR++ does not fit into its memory.
+
+### Using a Pi without a screen
+
+On a **trusted network**, run this over SSH as your normal user. Anyone on the local network can control the radio without a password.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TechnikWeber/RadioKiosk/main/install.sh | bash -s -- --rc --ham
+```
+
+From another computer, visit `http://<Pi-IP>:8080/` using the Pi's IP address. For example, if you connected with `ssh pi@192.168.1.100`, open `http://192.168.1.100:8080/`. Omit `--ham` if you only need the listening features.
+
+Remote control is off by default. The installer remembers your choice across runs unless you pass `--rc` or `--no-rc`. You can also change it in Settings. A custom `host` or `port` is preserved, so `host` set to `127.0.0.1` still limits access to the Pi itself.
 
 ## Hardware
 
