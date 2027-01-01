@@ -1,4 +1,4 @@
-aiohttp>=3.9
+aiohttp>=3.14.5
 numpy>=2.5.5
 # optional: without Pillow the gallery sends pictures unscaled, without sgp4 the satellite tile has no passes
 pillow>=10
